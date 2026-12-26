@@ -12,8 +12,17 @@
      be written out here by hand, with field names that did not match, so
      PayPal was asked for an email address it never reads and Authorize.net for
      an api_login it does not know. --}}
+{{-- The gateways in use first, the rest below. --}}
+@php
+    $sections = array_filter([
+        __('common.status.active') => $gateways->filter(fn ($gw) => $gw->active),
+        __('common.status.inactive') => $gateways->reject(fn ($gw) => $gw->active),
+    ], fn ($section) => $section->isNotEmpty());
+@endphp
+@foreach($sections as $heading => $section)
+<h2 class="modules-section" style="font-size:15px;font-weight:600;margin:{{ $loop->first ? '0' : '24px' }} 0 10px;">{{ $heading }} <span style="color:var(--pn-muted);font-weight:400;">({{ $section->count() }})</span></h2>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:15px;align-items:start;">
-@foreach($gateways as $gw)
+@foreach($section as $gw)
     <details class="card gw-card" style="overflow:hidden;">
         <summary style="cursor:pointer;display:flex;align-items:center;gap:10px;padding:12px 16px;list-style:none;">
             <span class="gw-chevron" style="display:inline-block;transition:transform .2s;color:#999;">&#9656;</span>
@@ -77,7 +86,7 @@
                     @endphp
                     <div class="form-group">
                         <label class="form-label">{{ $field['label'] ?? ucfirst(str_replace('_', ' ', $key)) }}</label>
-                        @if($type === 'password')
+                        @if(in_array($type, ['password', 'secret'], true))
                             {{-- A stored secret never travels back to the browser. It used to be
                                  printed into value=, which put the live key in the page source of
                                  every visit. The field now ships empty and a blank submission means
@@ -86,7 +95,7 @@
                             <input type="password" name="settings[{{ $key }}]" value="" class="form-control" autocomplete="new-password" placeholder="{{ (string) $value !== '' ? __('admin.settings.smtp_password_keep') : '' }}">
                         @elseif($type === 'textarea')
                             <textarea name="settings[{{ $key }}]" rows="3" class="form-control">{{ $value }}</textarea>
-                        @elseif($type === 'yesno')
+                        @elseif(in_array($type, ['yesno', 'bool', 'boolean'], true))
                             <select name="settings[{{ $key }}]" class="form-control">
                                 <option value="0" {{ (string) $value === '0' ? 'selected' : '' }}>{{ __('common.no') }}</option>
                                 <option value="1" {{ (string) $value === '1' ? 'selected' : '' }}>{{ __('common.yes') }}</option>
@@ -131,6 +140,7 @@
     </details>
 @endforeach
 </div>
+@endforeach
 
 <style>
     .gw-card summary::-webkit-details-marker { display: none; }

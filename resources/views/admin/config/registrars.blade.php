@@ -6,31 +6,20 @@
     <h1><i class="fas fa-globe"></i> {{ __('admin.registrars.title') }}</h1>
 </div>
 
-<?php $defaultChoices = ($registrars ?? collect())->filter(fn ($reg) => $reg->active && $reg->registrar_name !== 'manual'); ?>
-<div class="card" style="margin-bottom:15px;">
-    <div class="card-body">
-        <form method="POST" action="{{ route('admin.config.registrars.default') }}" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
-            @csrf
-            <div class="form-group" style="margin:0;min-width:240px;">
-                <label class="form-label" for="default_registrar">{{ __('admin.registrars.default_registrar') }}</label>
-                <select id="default_registrar" name="default_registrar" class="form-control">
-                    <option value="">{{ __('admin.registrars.default_none') }}</option>
-                    @foreach($defaultChoices as $reg)
-                    <option value="{{ $reg->registrar_name }}" @selected(($defaultRegistrar ?? '') === $reg->registrar_name)>{{ $reg->label }}</option>
-                    @endforeach
-                </select>
-            </div>
-            <button type="submit" class="btn btn-default btn-sm">{{ __('common.actions.save') }}</button>
-        </form>
-        <p style="font-size:12px;color:#777;margin:8px 0 0;">{{ __('admin.registrars.default_hint') }}</p>
-    </div>
-</div>
-
 @if(($registrars ?? collect())->isEmpty())
 <div class="card"><div class="card-body" style="text-align:center;padding:40px;color:#999;">{{ __('admin.registrars.no_registrars') }}</div></div>
 @else
+{{-- The registrars in use first, the rest below. --}}
+@php
+    $sections = array_filter([
+        __('common.status.active') => $registrars->filter(fn ($reg) => $reg->active),
+        __('common.status.inactive') => $registrars->reject(fn ($reg) => $reg->active),
+    ], fn ($section) => $section->isNotEmpty());
+@endphp
+@foreach($sections as $heading => $section)
+<h2 class="modules-section" style="font-size:15px;font-weight:600;margin:{{ $loop->first ? '0' : '24px' }} 0 10px;">{{ $heading }} <span style="color:var(--pn-muted);font-weight:400;">({{ $section->count() }})</span></h2>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:15px;align-items:start;">
-@foreach($registrars as $reg)
+@foreach($section as $reg)
     <details class="card gw-card" style="overflow:visible;">
         <summary style="cursor:pointer;display:flex;align-items:center;gap:10px;padding:12px 16px;list-style:none;">
             <span class="gw-chevron" style="display:inline-block;transition:transform .2s;color:#999;">&#9656;</span>
@@ -123,6 +112,7 @@
     </details>
 @endforeach
 </div>
+@endforeach
 @endif
 
 <style>

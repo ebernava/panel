@@ -7,6 +7,7 @@
 </div>
 <form method="POST" action="{{ route('admin.settings.general.update') }}">
     @csrf
+    <input type="hidden" name="settings_tab" value="company">
     @if($errors->any())
         <div class="alert alert-danger"><ul style="margin:0;padding-left:18px;">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>
     @endif
@@ -145,6 +146,21 @@
                 {{ __('admin.settings.auto_termination_label') }}
             </label>
             <div style="font-size:12px;color:#777;margin-top:8px;">{{ __('admin.settings.automation_hint') }}</div>
+            <div class="form-group" style="margin-top:15px;max-width:50%;">
+                <label class="form-label" for="mailbox-usage-warning">{{ __('admin.settings.mailbox_usage_warning') }}</label>
+                <select id="mailbox-usage-warning" name="MailboxUsageWarningPercent" class="form-control">
+                    <option value="0">{{ __('admin.settings.mailbox_usage_warning_off') }}</option>
+                    @foreach([70, 75, 80, 85, 90, 95] as $percent)
+                    <option value="{{ $percent }}" @selected((int) ($settings['MailboxUsageWarningPercent'] ?? 0) === $percent)>{{ $percent }}%</option>
+                    @endforeach
+                </select>
+                <div style="font-size:12px;color:#777;margin-top:4px;">{{ __('admin.settings.mailbox_usage_warning_hint') }}</div>
+            </div>
+            <div class="form-group" style="margin-top:15px;max-width:50%;">
+                <label class="form-label" for="service-expiry-notice">{{ __('admin.settings.service_expiry_notice') }}</label>
+                <input type="text" id="service-expiry-notice" name="ServiceExpiryNoticeDays" class="form-control" maxlength="60" placeholder="15, 7, 1" value="{{ $settings['ServiceExpiryNoticeDays'] ?? '' }}">
+                <div style="font-size:12px;color:#777;margin-top:4px;">{{ __('admin.settings.service_expiry_notice_hint') }}</div>
+            </div>
         </div>
     </div>
 
@@ -420,6 +436,20 @@
         </div>
     </div>
 
+    {{-- The contact form's own spam screens (App\Services\FormSpamGuard), which
+         involve nobody else. The honeypot needs no switch; the minimum fill
+         time is here because what counts as too fast is the operator's call. --}}
+    <div class="card" data-tab="security" id="settings-form_guard" style="margin-bottom:15px;">
+        <div class="card-header"><strong>{{ __('admin.settings.form_guard') }}</strong></div>
+        <div class="card-body">
+            <div class="form-group" style="max-width:50%;">
+                <label class="form-label" for="form-guard-min-seconds">{{ __('admin.settings.form_guard_min_seconds') }}</label>
+                <input type="number" id="form-guard-min-seconds" name="FormGuardMinSeconds" value="{{ $settings['FormGuardMinSeconds'] ?? '0' }}" class="form-control" min="0" max="{{ \App\Services\FormSpamGuard::MAX_MIN_SECONDS }}">
+            </div>
+            <div style="font-size:12px;color:#777;margin-top:8px;">{{ __('admin.settings.form_guard_hint') }}</div>
+        </div>
+    </div>
+
     {{-- The seller's registered identity. A contract, an official invoice and
          the contact page all name it, and they read these same fields so the
          three can never disagree. --}}
@@ -530,6 +560,22 @@
                     <div style="font-size:12px;color:#777;margin-top:4px;">{{ __('admin.settings.official_rate_api_key_hint') }}</div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <div class="card" data-tab="domains" id="settings-default_registrar" style="margin-bottom:15px;">
+        <div class="card-header"><strong>{{ __('admin.registrars.default_registrar') }}</strong></div>
+        <div class="card-body">
+            <div class="form-group" style="margin:0;max-width:320px;">
+                <label class="form-label" for="default_registrar">{{ __('admin.registrars.default_registrar') }}</label>
+                <select id="default_registrar" name="default_registrar" class="form-control">
+                    <option value="">{{ __('admin.registrars.default_none') }}</option>
+                    @foreach(($defaultRegistrarChoices ?? []) as $value => $label)
+                    <option value="{{ $value }}" @selected(($defaultRegistrar ?? '') === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <p style="font-size:12px;color:#777;margin:8px 0 0;">{{ __('admin.registrars.default_hint') }}</p>
         </div>
     </div>
 
@@ -673,6 +719,21 @@
                 <input type="number" id="invoice-days-before-due" name="InvoiceDaysBeforeDue" value="{{ $settings['InvoiceDaysBeforeDue'] ?? '14' }}" class="form-control" min="0" max="365">
             </div>
             <div class="form-group" style="margin-top:10px;max-width:50%;">
+                @php
+                    $billingZone = (string) config('app.timezone', 'UTC');
+                    $displayZone = (string) ($settings['Timezone'] ?? '') ?: $billingZone;
+                    $billingLocal = $displayZone === $billingZone ? null : \App\Support\BillingSchedule::startIn($displayZone);
+                @endphp
+                <label class="form-label" for="billing-run-time">{{ __('admin.settings.billing_run_time', ['timezone' => $billingZone]) }}</label>
+                <input type="time" id="billing-run-time" name="BillingRunTime" value="{{ \App\Support\BillingSchedule::start() }}" class="form-control" required>
+                <small style="color:#777;">
+                    {{ __('admin.settings.billing_run_time_hint') }}
+                    @if($billingLocal !== null)
+                        {{ __('admin.settings.billing_run_time_local', ['time' => $billingLocal, 'timezone' => $displayZone]) }}
+                    @endif
+                </small>
+            </div>
+            <div class="form-group" style="margin-top:10px;max-width:50%;">
                 <label class="form-label" for="consolidated-billing-day">{{ __('admin.settings.consolidated_billing_day') }}</label>
                 <select id="consolidated-billing-day" name="ConsolidatedBillingDay" class="form-control">
                     <option value="0">{{ __('admin.settings.consolidated_billing_off') }}</option>
@@ -714,6 +775,11 @@
             <div class="form-group" style="margin-top:10px;max-width:50%;">
                 <label class="form-label" for="invoice-number-format">{{ __('admin.settings.invoice_number_format') }}</label>
                 <input type="text" id="invoice-number-format" name="InvoiceNumberFormat" value="{{ $settings['InvoiceNumberFormat'] ?? 'INV-{year}{month}-{num}' }}" class="form-control" placeholder="INV-{year}{month}-{num}">
+            </div>
+            <div class="form-group" style="margin-top:10px;max-width:50%;">
+                <label class="form-label" for="invoice-number-first">{{ __('admin.settings.invoice_number_first') }}</label>
+                <input type="number" min="0" max="999999999999" id="invoice-number-first" name="InvoiceNumberFirst" value="{{ $settings['InvoiceNumberFirst'] ?? '' }}" class="form-control" placeholder="1">
+                <div style="font-size:12px;color:#777;margin-top:4px;">{{ __('admin.settings.invoice_number_first_hint') }}</div>
             </div>
             <label style="font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:6px;">
                 <input type="hidden" name="InvoiceNumberYearlyReset" value="0"><input type="checkbox" name="InvoiceNumberYearlyReset" value="1" {{ !empty($settings['InvoiceNumberYearlyReset']) && $settings['InvoiceNumberYearlyReset'] == '1' ? 'checked' : '' }}>
@@ -769,6 +835,11 @@
                         <span style="margin-left:14px;">{{ __('admin.settings.invoice_number_preview') }}:</span>
                         <code style="background:#f5f5f5;padding:1px 5px;border-radius:3px;font-weight:600;">{{ $proformaPreview }}</code>
                     </div>
+                </div>
+                <div class="form-group" style="margin-top:10px;max-width:50%;">
+                    <label class="form-label" for="proforma-number-first">{{ __('admin.settings.proforma_number_first') }}</label>
+                    <input type="number" min="0" max="999999999999" id="proforma-number-first" name="ProformaNumberFirst" value="{{ $settings['ProformaNumberFirst'] ?? '' }}" class="form-control" placeholder="1">
+                    <div style="font-size:12px;color:#777;margin-top:4px;">{{ __('admin.settings.invoice_number_first_hint') }}</div>
                 </div>
                 <label style="font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:10px;">
                     <input type="hidden" name="ProformaOrdersOnly" value="0"><input type="checkbox" name="ProformaOrdersOnly" value="1" {{ ($settings['ProformaOrdersOnly'] ?? '0') == '1' ? 'checked' : '' }}>
@@ -876,6 +947,12 @@
                 <div style="font-size:12px;color:#777;margin-top:4px;">{{ __('admin.settings.mail_copy_to_hint') }}</div>
             </div>
 
+            <div class="form-group" style="margin-bottom:10px;">
+                <label class="form-label" for="ticket-reply-attachment-max">{{ __('admin.settings.ticket_reply_attachment_max') }}</label>
+                <input type="number" id="ticket-reply-attachment-max" name="{{ \App\Mail\TicketReplyMail::ATTACHMENT_LIMIT }}" value="{{ $settings[\App\Mail\TicketReplyMail::ATTACHMENT_LIMIT] ?? '0' }}" min="0" max="10" class="form-control" style="max-width:120px;">
+                <div style="font-size:12px;color:#777;margin-top:4px;">{{ __('admin.settings.ticket_reply_attachment_max_hint') }}</div>
+            </div>
+
             <div id="smtp-fields" style="display:{{ ($settings['MailType'] ?? '') === 'smtp' ? 'block' : 'none' }};">
                 <hr style="margin:10px 0;">
                 <div style="font-size:12px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px;">{{ __('admin.settings.smtp_configuration') }}</div>
@@ -972,8 +1049,8 @@
      controls sit inside the settings form above, which must not be nested.
      These empty forms are targeted through the controls' `form` attribute;
      each remove button points its `formaction` at its own file. --}}
-<form id="invoice-template-upload" method="POST" action="{{ route('admin.settings.invoice-template.upload') }}" enctype="multipart/form-data">@csrf</form>
-<form id="invoice-template-remove" method="POST" action="{{ route('admin.settings.invoice-template.remove') }}">@csrf @method('DELETE')</form>
+<form id="invoice-template-upload" method="POST" action="{{ route('admin.settings.invoice-template.upload') }}" enctype="multipart/form-data">@csrf<input type="hidden" name="settings_tab" value="invoicing"></form>
+<form id="invoice-template-remove" method="POST" action="{{ route('admin.settings.invoice-template.remove') }}">@csrf @method('DELETE')<input type="hidden" name="settings_tab" value="invoicing"></form>
 
 <script>
 (function () {
@@ -986,6 +1063,11 @@
         });
         panes.forEach(function (p) {
             p.hidden = p.getAttribute('data-tab') !== name;
+        });
+        // The save posts to a redirect without the address fragment, so carry
+        // the tab the operator is on in the forms themselves.
+        document.querySelectorAll('input[name="settings_tab"]').forEach(function (input) {
+            input.value = name;
         });
     }
 
@@ -1021,9 +1103,20 @@
 
     window.addEventListener('hashchange', openFromHash);
     openFromHash();
+
+    // The browser checks the fields of every tab, but it can point only at one
+    // that is on screen: a refused field on another tab stopped the save
+    // without a word. Open the tab of the first one; the browser does the rest.
+    document.addEventListener('invalid', function (e) {
+        var card = e.target.closest('.card[data-tab]');
+        if (card && e.target === e.target.form.querySelector('input:invalid, select:invalid, textarea:invalid')) {
+            activate(card.getAttribute('data-tab'));
+        }
+    }, true);
 })();
 
 document.getElementById('invoice-number-format').addEventListener('input', renderInvoicePreview);
+document.getElementById('invoice-number-first').addEventListener('input', renderInvoicePreview);
 document.addEventListener('DOMContentLoaded', renderInvoicePreview);
 
 function renderInvoicePreview() {
@@ -1033,7 +1126,8 @@ function renderInvoicePreview() {
     var yy = y.slice(-2);
     var m = ('0' + (now.getMonth() + 1)).slice(-2);
     var d = ('0' + now.getDate()).slice(-2);
-    var seq = String({{ $invoiceNextSeq }});
+    // The saved next number, or the first number being typed when that is higher.
+    var seq = String(Math.max({{ $invoiceNextSeq }}, parseInt(document.getElementById('invoice-number-first').value, 10) || 0));
     var out = fmt
         .replace(/\{year\}/g, y)
         .replace(/\{yy\}/g, yy)

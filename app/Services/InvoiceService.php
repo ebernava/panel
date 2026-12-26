@@ -80,6 +80,31 @@ class InvoiceService
     public static int $numberLockSeconds = 15;
 
     /**
+     * Run $callback holding the numbering lock, so two documents created at
+     * the same moment cannot read the same "highest number" and be given the
+     * same one. The lock is re-entrant within a connection.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    public static function withNumberLock(callable $callback): mixed
+    {
+        $got = DB::selectOne('SELECT GET_LOCK(?, ?) AS got', [self::numberLock(), self::$numberLockSeconds]);
+
+        if ((int) ($got->got ?? 0) !== 1) {
+            throw new \RuntimeException('Could not obtain the invoice numbering lock.');
+        }
+
+        try {
+            return $callback();
+        } finally {
+            DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [self::numberLock()]);
+        }
+    }
+
+    /**
      * Create a new invoice for a client with line items.
      * Calculates totals with tax automatically.
      */
@@ -649,6 +674,100 @@ class InvoiceService
         $type = $type ?: $this->defaultType();
         $format ??= $this->numberFormatFor($type);
 
+        $next = $this->sequenceAfterIssued($format, $type);
+        $first = $this->firstNumberFor($type);
+
+        // A series carried over from another system goes on from where that
+        // system stopped: the first number the shop sets is where it starts
+        // here. Only until the series has issued a number at or above it:
+        // after that the issued numbers lead, so a new year under the yearly
+        // reset starts at 1 again instead of at the first number.
+        if ($first > $next && ! $this->seriesHasReached($format, $type, $first)) {
+            return $first;
+        }
+
+        return $next;
+    }
+
+    /**
+     * The setting that holds a series' first {num}, so a series moved from
+     * another system continues instead of starting again at 1: the invoice
+     * and the proforma series have one. Other series (the mass payment
+     * documents) are no continuation of anything and have none.
+     */
+    public static function firstNumberSetting(string $type): ?string
+    {
+        return match ($type) {
+            'vat' => 'InvoiceNumberFirst',
+            'proforma' => 'ProformaNumberFirst',
+            default => null,
+        };
+    }
+
+    /** A series' first {num}; 0 when it has none, or it is empty. */
+    public function firstNumberFor(string $type): int
+    {
+        $setting = self::firstNumberSetting($type);
+
+        return $setting === null ? 0 : max(0, (int) Setting::get($setting, '0'));
+    }
+
+    /**
+     * Whether the series has ever issued a {num} at or above $first, in any
+     * year: from then on the first number has done its job. A format
+     * without {num} numbers by the row id and has nothing to carry on.
+     */
+    private function seriesHasReached(string $format, string $type, int $first): bool
+    {
+        $pattern = $this->numberPattern($format);
+        if ($pattern === null) {
+            return true;
+        }
+
+        // Newest first: once the series is under way the latest one answers.
+        foreach (Invoice::where('type', $type)->select(['id', 'invoice_num'])->lazyByIdDesc(500) as $invoice) {
+            if (preg_match($pattern, (string) $invoice->invoice_num, $m) && (int) $m[1] >= $first) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A number format as a pattern matching what it issued in any year, with
+     * {num} captured: the date placeholders stand for their digits. Null for
+     * a format without {num}.
+     */
+    private function numberPattern(string $format): ?string
+    {
+        $parts = preg_split('/(\{(?:year|yy|month|day)\}|\{num(?::[1-9])?\})/', $format, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+        $regex = '';
+        $captured = false;
+
+        foreach ($parts as $i => $part) {
+            if ($i % 2 === 0) {
+                $regex .= preg_quote($part, '/');
+
+                continue;
+            }
+
+            if (str_starts_with($part, '{num')) {
+                $regex .= $captured ? '[0-9]+' : '([0-9]+)';
+                $captured = true;
+
+                continue;
+            }
+
+            $regex .= $part === '{year}' ? '[0-9]{4}' : '[0-9]{2}';
+        }
+
+        return $captured ? '/^'.$regex.'$/' : null;
+    }
+
+    /** The highest {num} already issued in the series, plus one. */
+    private function sequenceAfterIssued(string $format, string $type): int
+    {
         // A width on the placeholder only changes how the number is written,
         // not where it sits or which series it continues.
         $format = preg_replace(self::NUM_PLACEHOLDER, '{num}', (string) $format);
@@ -922,14 +1041,38 @@ class InvoiceService
         }
     }
 
-    public function cancelInvoice(Invoice $invoice): Invoice
+    /**
+     * Cancel an invoice, and record whether its renewals may be raised again.
+     *
+     * $stopRebill false, the default, is the behaviour as it has always been:
+     * the generator treats the cancelled invoice as settled and raises the
+     * renewal again, which is what staff voiding a wrong invoice are relying
+     * on. True says the customer should never have been sent it - the renewal
+     * is held back for the period this invoice covered, and no further. On an
+     * invoice without a renewal there is nothing to hold back, and nothing is
+     * recorded.
+     */
+    public function cancelInvoice(Invoice $invoice, bool $stopRebill = false): Invoice
     {
         $status = strtolower((string) $invoice->status);
 
-        // A paid invoice is refunded, not cancelled; an already cancelled one
-        // must not hand its money over a second time.
-        if (in_array($status, [InvoiceStatus::Paid->value, InvoiceStatus::Cancelled->value], true)) {
+        // A paid invoice is refunded, not cancelled.
+        if ($status === InvoiceStatus::Paid->value) {
             return $invoice;
+        }
+
+        // An already cancelled one must not hand its money over a second time -
+        // but staff who come back and say the renewal is not to be raised again
+        // are answering a question the first cancellation never asked them, and
+        // dropping that on the floor told them it had been recorded when it had
+        // not. Record it, hand nothing back, and raise no second event.
+        if ($status === InvoiceStatus::Cancelled->value) {
+            if ($stopRebill && $invoice->rebill_renewals !== false && $invoice->billsRenewals()) {
+                $invoice->rebill_renewals = false;
+                $invoice->save();
+            }
+
+            return $invoice->fresh();
         }
 
         app(PaymentService::class)->returnPaymentsToCredit(
@@ -943,7 +1086,12 @@ class InvoiceService
         // invoice it was taken for was voided, and nothing gave it back.
         $this->returnAppliedCredit($invoice);
 
-        $invoice->update(['status' => InvoiceStatus::Cancelled->value]);
+        // Set rather than mass-assigned: rebill_renewals is deliberately absent
+        // from the model's $fillable, because it means nothing except on a
+        // cancelled invoice. This method is the only thing that writes it.
+        $invoice->rebill_renewals = ! ($stopRebill && $invoice->billsRenewals());
+        $invoice->status = InvoiceStatus::Cancelled->value;
+        $invoice->save();
         // Admin, bulk action and API all cancel through here.
         event(new InvoiceCancelled($invoice->fresh()));
 

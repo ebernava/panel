@@ -267,6 +267,32 @@ class Client extends Model
     }
 
     /**
+     * The language the customer reads the site in, and so their email: their
+     * own if it is switched on, else the shop's default - the rule SetLocale
+     * applies to the site. clients.language is "en" by default, also for
+     * customers made through the API, so in a shop with English switched off
+     * that "en" was often never a choice.
+     */
+    public function siteLocale(): string
+    {
+        $default = (string) Setting::get('DefaultLanguage', config('app.locale', 'en'));
+        $language = strtolower(trim((string) $this->language));
+
+        if ($language === '') {
+            return $default;
+        }
+
+        try {
+            $active = Language::where('is_active', true)->pluck('code')
+                ->map(fn ($code) => strtolower((string) $code))->all();
+        } catch (\Throwable) {
+            return $language;
+        }
+
+        return in_array($language, $active, true) ? $language : $default;
+    }
+
+    /**
      * The address invoices and other billing mail goes to.
      *
      * The sign-in address belongs to the account owner and is often a
@@ -354,6 +380,39 @@ class Client extends Model
     public function scopeActive($query)
     {
         return $query->where('status', ClientStatus::Active);
+    }
+
+    /**
+     * How the admin lists that pick a client name one: the company with its
+     * contact, or the person, and the address that tells two of a name apart.
+     */
+    public function getSelectLabelAttribute(): string
+    {
+        $name = $this->company_name ? $this->company_name.' — '.$this->full_name : $this->full_name;
+
+        return $this->email ? "{$name} ({$this->email})" : $name;
+    }
+
+    /**
+     * The order of those lists: active clients first, then by the label they
+     * print (select_label), so a name is where a reader looks for it. Sorting
+     * by the company column alone puts everybody without one in a block of
+     * their own.
+     *
+     * Inactive clients stay selectable on purpose: billing an account that
+     * is closing is occasionally legitimate, and hiding them would change
+     * what the forms can do rather than how they read.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<static>  $query
+     * @return \Illuminate\Database\Eloquent\Builder<static>
+     */
+    public function scopeForAdminSelect($query)
+    {
+        return $query
+            ->orderByRaw('case when status = ? then 0 else 1 end', [ClientStatus::Active->value])
+            ->orderByRaw("coalesce(nullif(company_name, ''), first_name)")
+            ->orderBy('first_name')
+            ->orderBy('last_name');
     }
 
     public function scopeSearch($query, string $term)

@@ -21,7 +21,6 @@ use Modules\Registrars\Manual\ManualRegistrar;
 use Modules\Registrars\Namecheap\NamecheapRegistrar;
 use Modules\Registrars\OpenProvider\OpenProviderRegistrar;
 use Modules\Registrars\OVH\OvhRegistrar;
-use Modules\Registrars\RealtimeRegister\RealtimeRegisterRegistrar;
 use Modules\Registrars\ResellerClub\ResellerClubRegistrar;
 use Modules\Servers\AaPanel\AaPanelModule;
 use Modules\Servers\AddonTest\AddonTestModule;
@@ -117,8 +116,6 @@ class ModuleServiceProvider extends ServiceProvider
             // ResellerClub / LogicBoxes Registrar
             $registry->registerRegistrar('resellerclub', ResellerClubRegistrar::class);
             $registry->registerRegistrar('openprovider', OpenProviderRegistrar::class);
-            // Realtime Register (api.yoursrs.com / OT&E api.yoursrs-ote.com)
-            $registry->registerRegistrar('realtimeregister', RealtimeRegisterRegistrar::class);
             // eNom Registrar
             $registry->registerRegistrar('enom', EnomRegistrar::class);
             // Manual Registrar
@@ -199,8 +196,9 @@ class ModuleServiceProvider extends ServiceProvider
             }
 
             $provider = trim((string) ($manifest['provider'] ?? ''));
+            $displayName = trim((string) ($manifest['display_name'] ?? ''));
 
-            $registry->registerDiscovered($type, $name, $class, $manifestPath, $provider);
+            $registry->registerDiscovered($type, $name, $class, $manifestPath, $provider, $displayName);
         }
     }
 }

@@ -243,10 +243,10 @@ class AffiliateService
             return;
         }
 
-        $reclaim = min($reversal, (float) $affiliate->balance - (float) $affiliate->refunded);
+        $reclaim = min($reversal, (float) $affiliate->balance);
 
         if ($reclaim > 0.009) {
-            $affiliate->increment('refunded', $reclaim);
+            $affiliate->decrement('balance', $reclaim);
         }
 
         Transaction::create([
@@ -256,7 +256,7 @@ class AffiliateService
             'transaction_id' => 'AFFREV-'.strtoupper(uniqid()),
             'amount_in' => 0,
             'amount_out' => $reversal,
-            'description' => "Affiliate commission reversed — invoice#{$invoice->id} stornato",
+            'description' => "Affiliate commission reversed — invoice#{$invoice->id} refunded",
             'date' => now(),
         ]);
 

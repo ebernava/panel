@@ -391,7 +391,7 @@ class ServiceController extends Controller
                     return false;
                 }
 
-                $price = $product->priceFor($cycle);
+                $price = $product->startingPriceFor($cycle);
 
                 if ($price === null) {
                     return false;
@@ -547,7 +547,9 @@ class ServiceController extends Controller
             'auto_renew' => ! $service->auto_renew,
         ]);
 
-        $status = $service->auto_renew ? 'enabled' : 'disabled';
+        // In the customer's language, as DomainController does: the raw
+        // English word showed up inside the Bulgarian sentence.
+        $status = mb_strtolower($service->auto_renew ? __('client.status.enabled') : __('client.status.disabled'));
 
         return back()->with('success', __('messages.success.auto_renewal_toggled', ['status' => $status, 'domain' => $service->domain]));
     }
@@ -637,7 +639,7 @@ class ServiceController extends Controller
         if (! $module || ! method_exists($module, 'hostingFeatures')) {
             return null;
         }
-        if (! in_array($feature, $module->hostingFeatures($service), true)) {
+        if (! in_array($feature, $service->hostingFeatureKeys(), true)) {
             return null;
         }
 
@@ -655,7 +657,8 @@ class ServiceController extends Controller
         }
 
         $emails = $module->listEmails($service);
-        $domains = $module->accountDomains($service);
+        // A module may offer mail on fewer domains than the account has.
+        $domains = method_exists($module, 'mailDomains') ? $module->mailDomains($service) : $module->accountDomains($service);
         $webmailUrl = method_exists($module, 'webmailUrl') ? $module->webmailUrl($service) : null;
         // Shown on the page so the customer does not have to open a ticket to
         // learn where their mail client should connect.
@@ -664,7 +667,9 @@ class ServiceController extends Controller
         // because the domain's DNS is elsewhere.
         $mailDns = $emails && method_exists($module, 'mailDnsHelp') ? $module->mailDnsHelp($service) : null;
 
-        return view('client.services.hosting.email', compact('service', 'emails', 'domains', 'webmailUrl', 'mailHost', 'mailDns'));
+        return view('client.services.hosting.email', compact('service', 'emails', 'domains', 'webmailUrl', 'mailHost', 'mailDns')
+            // Why no domain is offered, in the module's words, when it has a reason.
+            + ['mailNotice' => empty($domains) && method_exists($module, 'mailDomainsNotice') ? $module->mailDomainsNotice($service) : null]);
     }
 
     public function storeEmail(Request $request, Service $service)
